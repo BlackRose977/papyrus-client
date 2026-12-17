@@ -6,8 +6,8 @@ jobs:
   windows:
     runs-on: windows-latest
     env:
-      PAPYRUS_API_BASE_URL: https://api.papyrus-reader.com
-      POWERSYNC_SERVICE_URL: https://sync.papyrus-reader.com
+      PAPYRUS_API_BASE_URL: http://localhost:8080
+      POWERSYNC_SERVICE_URL: http://localhost:8081
     defaults:
       run:
         working-directory: app
