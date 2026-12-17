@@ -14,6 +14,7 @@ from papyrus.api.routes import (
     dev_powersync_sandbox,
     files,
     goals,
+    google_drive,
     media,
     metadata,
     notes,
@@ -42,6 +43,7 @@ api_router.include_router(opds.router, prefix="/opds", tags=["OPDS"])
 
 api_router.include_router(acquisition.router, prefix="/acquisition", tags=["Acquisition"])
 api_router.include_router(auth.router, prefix="/auth", tags=["Auth"])
+api_router.include_router(google_drive.router, prefix="/google-drive", tags=["Google Drive"])
 api_router.include_router(users.router, prefix="/users", tags=["Users"])
 api_router.include_router(books.router, prefix="/books", tags=["Books"])
 api_router.include_router(shelves.router, prefix="/shelves", tags=["Shelves"])

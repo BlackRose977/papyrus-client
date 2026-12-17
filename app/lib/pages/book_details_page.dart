@@ -880,7 +880,9 @@ class _BookDetailsPageState extends State<BookDetailsPage> with TickerProviderSt
       dataStore: dataStore,
       mediaUploadQueue: mediaUploadQueue,
       bookId: book.id,
+      fileMediaId: book.fileMediaId,
       coverMediaId: book.coverMediaId,
+      deleteRemoteMedia: context.read<AuthProvider>().deleteMedia,
       deleteBookFile: importService.deleteBookFile,
       deletePendingCover: mediaScope == null
           ? null

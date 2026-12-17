@@ -23,12 +23,25 @@ class _FailingPreferences extends InMemorySharedPreferencesStore {
   }
 }
 
+class _FailingBookRepository extends InMemoryBookRepository {
+  bool failNextUpsert = false;
+
+  @override
+  Future<void> upsert(Book book) async {
+    if (failNextUpsert) {
+      failNextUpsert = false;
+      throw StateError('simulated metadata write failure');
+    }
+    await super.upsert(book);
+  }
+}
+
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  test('processPending does not rewrite book metadata after server upload', () async {
+  test('processPending persists media IDs without overwriting newer book snapshots', () async {
     final prefs = await SharedPreferences.getInstance();
     final repository = InMemoryBookRepository();
     final dataStore = DataStore(bookRepository: repository);
@@ -67,7 +80,100 @@ void main() {
     expect(persisted?.fileFormat, BookFormat.epub);
     expect(persisted?.fileSize, 10);
     expect(persisted?.fileHash, 'hash');
-    expect(persisted?.fileMediaId, isNull);
+    expect(persisted?.fileMediaId, 'file-asset');
+  });
+
+  test('processPending deletes the replaced remote media after updating the book', () async {
+    final prefs = await SharedPreferences.getInstance();
+    final repository = InMemoryBookRepository();
+    final dataStore = DataStore(bookRepository: repository);
+    final book = _book(filePath: 'book-1', fileSize: 10, fileHash: 'hash').copyWith(
+      fileMediaId: 'old-server-asset',
+    );
+    await repository.upsert(book);
+    await pumpEventQueue();
+    final queue = await _activeQueue(prefs);
+    await queue.enqueueBookFile(book: book, filename: 'book.epub', contentType: 'application/epub+zip');
+    final deleted = <String>[];
+
+    await queue.processPending(
+      dataStore: dataStore,
+      readBookFile: (_) async => Uint8List.fromList('new epub bytes'.codeUnits),
+      readPendingCover: (_, _) async => null,
+      uploadMedia: (_) async => _asset(assetId: 'gdrive_new-file', bookId: book.id, kind: MediaKind.bookFile),
+      deleteMedia: (mediaId) async => deleted.add(mediaId),
+    );
+
+    expect((await repository.getById(book.id))?.fileMediaId, 'gdrive_new-file');
+    expect(deleted, ['old-server-asset']);
+  });
+
+  test('processPending resumes a journaled remote upload without uploading twice', () async {
+    final prefs = await SharedPreferences.getInstance();
+    final repository = InMemoryBookRepository();
+    final dataStore = DataStore(bookRepository: repository);
+    final book = _book(filePath: 'book-1', fileSize: 10, fileHash: 'hash');
+    await repository.upsert(book);
+    await pumpEventQueue();
+    final queue = await _activeQueue(prefs);
+    await queue.enqueueBookFile(book: book, filename: 'book.epub', contentType: 'application/epub+zip');
+
+    // Simulate a process restart after Drive accepted the file and its ID was
+    // journaled, but before the PowerSync metadata update completed.
+    final task = queue.pendingTasks.single.copyWith(remoteAssetId: 'gdrive_drive-file-1');
+    await prefs.setString(
+      'media_upload_queue:official--user-1',
+      jsonEncode([task.toJson()]),
+    );
+    await queue.activateScope(null);
+    await queue.activateScope(MediaStorageScope(profileKey: 'official', userId: 'user-1'));
+
+    var uploadCount = 0;
+    await queue.processPending(
+      dataStore: dataStore,
+      readBookFile: (_) async => null,
+      readPendingCover: (_, _) async => null,
+      uploadMedia: (_) async {
+        uploadCount++;
+        return _asset(assetId: 'unexpected', bookId: book.id, kind: MediaKind.bookFile);
+      },
+    );
+
+    expect(uploadCount, 0);
+    expect(queue.pendingTasks, isEmpty);
+    expect((await repository.getById(book.id))?.fileMediaId, 'gdrive_drive-file-1');
+  });
+
+  test('metadata retry reuses the already-uploaded remote file ID', () async {
+    final prefs = await SharedPreferences.getInstance();
+    final repository = _FailingBookRepository();
+    final dataStore = DataStore(bookRepository: repository);
+    final book = _book(filePath: 'book-1', fileSize: 10, fileHash: 'hash');
+    await repository.upsert(book);
+    await pumpEventQueue();
+    final queue = await _activeQueue(prefs);
+    await queue.enqueueBookFile(book: book, filename: 'book.epub', contentType: 'application/epub+zip');
+    repository.failNextUpsert = true;
+    var uploadCount = 0;
+
+    Future<void> process() => queue.processPending(
+      dataStore: dataStore,
+      readBookFile: (_) async => Uint8List.fromList('epub bytes'.codeUnits),
+      readPendingCover: (_, _) async => null,
+      uploadMedia: (_) async {
+        uploadCount++;
+        return _asset(assetId: 'gdrive_drive-file-2', bookId: book.id, kind: MediaKind.bookFile);
+      },
+    );
+
+    await process();
+    expect(uploadCount, 1);
+    expect(queue.pendingTasks.single.remoteAssetId, 'gdrive_drive-file-2');
+
+    await process();
+    expect(uploadCount, 1);
+    expect(queue.pendingTasks, isEmpty);
+    expect((await repository.getById(book.id))?.fileMediaId, 'gdrive_drive-file-2');
   });
 
   test('processPending keeps quota failures visible without dropping local media', () async {

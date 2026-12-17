@@ -10,6 +10,7 @@ from papyrus.models.auth import (
     VerificationDelivery,
     VerificationRecipient,
 )
+from papyrus.models.google_drive import GoogleDriveConnection
 from papyrus.models.library import (
     SyncAnnotation,
     SyncBookmark,
@@ -56,6 +57,7 @@ __all__ = [
     "SyncBook",
     "User",
     "UserIdentity",
+    "GoogleDriveConnection",
     "VerificationDelivery",
     "VerificationRecipient",
 ]

@@ -289,6 +289,43 @@ class DataStore extends ChangeNotifier {
     );
   }
 
+  /// Updates a remote media locator using the authoritative repository row.
+  ///
+  /// The media upload may finish after a PowerSync snapshot has temporarily
+  /// replaced the in-memory book. Reading from the repository first prevents
+  /// that transient snapshot from overwriting unrelated book metadata.
+  Future<String?> updateBookMediaReference(
+    String bookId, {
+    String? fileMediaId,
+    String? coverMediaId,
+  }) async {
+    final target = requireBookRepository();
+    final previous = await target.getById(bookId);
+    if (previous == null || !isBookRepositoryCurrent(target)) {
+      return null;
+    }
+
+    final previousMediaId = fileMediaId != null ? previous.fileMediaId : previous.coverMediaId;
+    final updated = previous.copyWith(
+      fileMediaId: fileMediaId,
+      coverMediaId: coverMediaId,
+    );
+
+    if (target is EditableBookRepository) {
+      await target.update(updated, previous: previous);
+    } else {
+      await target.upsert(updated);
+    }
+
+    if (!isBookRepositoryCurrent(target)) {
+      return null;
+    }
+
+    _books[bookId] = updated;
+    notifyListeners();
+    return previousMediaId;
+  }
+
   Future<void> updateBookAndWait(
     Book book, {
     Book? previous,

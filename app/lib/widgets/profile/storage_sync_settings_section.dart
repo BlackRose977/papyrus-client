@@ -19,6 +19,7 @@ import 'package:papyrus/themes/design_tokens.dart';
 import 'package:papyrus/utils/text_utils.dart';
 import 'package:papyrus/widgets/library/acquisition_status_text.dart' show formatBytes;
 import 'package:papyrus/widgets/profile/file_storage_usage.dart';
+import 'package:papyrus/widgets/profile/google_drive_storage_settings.dart';
 import 'package:papyrus/widgets/settings/settings_row.dart';
 import 'package:papyrus/widgets/settings/settings_section.dart';
 import 'package:papyrus/widgets/shared/app_bottom_sheet.dart';
@@ -150,6 +151,7 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
           trailing: _syncButton(controller),
         ),
         _fileStorageUsage(controller),
+        const GoogleDriveStorageSettings(),
         if (controller.hasFailedMediaUploads)
           SettingsRow(
             label: 'Media uploads',
@@ -235,6 +237,7 @@ class _StorageSyncSettingsSectionState extends State<StorageSyncSettingsSection>
             ),
 
             _fileStorageUsage(controller),
+            const GoogleDriveStorageSettings(),
             Padding(
               padding: const EdgeInsets.fromLTRB(Spacing.sm, Spacing.xs, Spacing.sm, 0),
               child: OutlinedButtonTheme(

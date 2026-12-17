@@ -277,20 +277,72 @@ class AuthRepository {
     });
   }
 
+  static const googleDriveMediaPrefix = 'gdrive_';
+
   Future<MediaAsset> uploadMedia(MediaUploadPayload payload) {
-    return _withFreshAccessToken((accessToken) {
+    return _withFreshAccessToken((accessToken) async {
+      Map<String, dynamic>? status;
+
+      try {
+        status = await apiClient.fetchGoogleDriveStatus(accessToken);
+      } on AuthApiException catch (error) {
+        // Older custom Papyrus servers do not expose this optional endpoint.
+        if (error.statusCode != 404) {
+          rethrow;
+        }
+      }
+
+      if (status?['connected'] == true) {
+        final file = await apiClient.uploadGoogleDriveFile(
+          accessToken,
+          bytes: payload.bytes,
+          filename: payload.filename,
+          contentType: payload.contentType,
+        );
+        final fileId = file['id'];
+
+        if (fileId is! String || fileId.isEmpty) {
+          throw const AuthApiException(statusCode: 502, message: 'Google Drive returned an invalid file ID.');
+        }
+
+        final extension = payload.filename.contains('.')
+            ? payload.filename.split('.').last.toLowerCase()
+            : 'bin';
+
+        return MediaAsset(
+          assetId: '$googleDriveMediaPrefix$fileId',
+          ownerUserId: 'google-drive',
+          bookId: payload.bookId,
+          kind: payload.kind,
+          originalFilename: file['name'] as String? ?? payload.filename,
+          contentType: file['mimeType'] as String? ?? payload.contentType,
+          extension: extension,
+          sizeBytes: int.tryParse(file['size']?.toString() ?? '') ?? payload.bytes.length,
+          sha256: '',
+          storagePath: '$googleDriveMediaPrefix$fileId',
+        );
+      }
+
       return apiClient.uploadMedia(accessToken, payload);
     });
   }
 
   Future<Uint8List> downloadMedia(String assetId) {
     return _withFreshAccessToken((accessToken) {
+      if (assetId.startsWith(googleDriveMediaPrefix)) {
+        return apiClient.downloadGoogleDriveFile(accessToken, assetId.substring(googleDriveMediaPrefix.length));
+      }
+
       return apiClient.downloadMedia(accessToken, assetId);
     });
   }
 
   Future<void> deleteMedia(String assetId) {
     return _withFreshAccessToken((accessToken) {
+      if (assetId.startsWith(googleDriveMediaPrefix)) {
+        return apiClient.deleteGoogleDriveFile(accessToken, assetId.substring(googleDriveMediaPrefix.length));
+      }
+
       return apiClient.deleteMedia(accessToken, assetId);
     });
   }

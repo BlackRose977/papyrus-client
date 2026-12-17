@@ -98,7 +98,7 @@ async def test_import_media_path_copies_download_and_keeps_source_for_seeding(
     assert (media_root / asset.storage_path).read_bytes() == b"downloaded epub"
     assert source_path.read_bytes() == b"downloaded epub"
     await db_session.refresh(book)
-    assert book.file_media_id == asset.asset_id
+    assert book.file_media_id == str(asset.asset_id)
 
 
 async def test_download_and_delete_owned_media(
@@ -252,7 +252,7 @@ async def test_refresh_failure_preserves_the_committed_replacement(
         await upload(b"replacement book")
 
     stored_asset_id = await db_session.scalar(select(SyncBook.file_media_id).where(SyncBook.book_id == book.book_id))
-    replacement = await db_session.get(MediaAsset, stored_asset_id)
+    replacement = await db_session.get(MediaAsset, UUID(stored_asset_id))
     assert replacement is not None
     assert (tmp_path / replacement.storage_path).read_bytes() == b"replacement book"
     assert not (tmp_path / first.storage_path).exists()
@@ -330,7 +330,7 @@ async def test_concurrent_same_kind_uploads_leave_one_asset(
     assert first.asset_id != second.asset_id
     assert len(assets) == 1
     assert stored_book is not None
-    assert stored_book.file_media_id == assets[0].asset_id
+    assert stored_book.file_media_id == str(assets[0].asset_id)
     assert [path for path in tmp_path.rglob("*") if path.is_file()] == [tmp_path / assets[0].storage_path]
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import mimetypes
+import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -163,9 +164,9 @@ async def _persist_media(
         session.add(asset)
 
         if kind == "book_file":
-            book.file_media_id = asset.asset_id
+            book.file_media_id = str(asset.asset_id)
         else:
-            book.cover_media_id = asset.asset_id
+            book.cover_media_id = str(asset.asset_id)
 
         if before_commit is not None:
             before_commit(asset)
@@ -205,10 +206,10 @@ async def delete_media(session: AsyncSession, user_id: UUID, asset_id: UUID) -> 
     book = await session.get(SyncBook, asset.book_id)
 
     if book is not None:
-        if book.file_media_id == asset.asset_id:
+        if book.file_media_id == str(asset.asset_id):
             book.file_media_id = None
 
-        if book.cover_media_id == asset.asset_id:
+        if book.cover_media_id == str(asset.asset_id):
             book.cover_media_id = None
 
     await session.delete(asset)
@@ -234,15 +235,23 @@ async def validate_media_reference(
     session: AsyncSession,
     user_id: UUID,
     book_id: UUID,
-    asset_id: UUID | None,
+    asset_id: str | None,
     *,
     field_name: str,
     expected_kind: str,
-) -> UUID | None:
+) -> str | None:
     if asset_id is None:
         return None
 
-    asset = await session.get(MediaAsset, asset_id)
+    if re.fullmatch(r"gdrive_[A-Za-z0-9_-]{1,240}", asset_id):
+        return asset_id
+
+    try:
+        parsed_asset_id = UUID(asset_id)
+    except ValueError as exc:
+        raise ValidationError(f"{field_name} must be a valid UUID") from exc
+
+    asset = await session.get(MediaAsset, parsed_asset_id)
 
     if asset is None:
         raise ValidationError(f"{field_name} was not found")
@@ -253,7 +262,7 @@ async def validate_media_reference(
     if asset.kind != expected_kind:
         raise ValidationError(f"{field_name} has the wrong media kind")
 
-    return asset.asset_id
+    return str(asset.asset_id)
 
 
 def asset_path(asset: MediaAsset) -> Path:

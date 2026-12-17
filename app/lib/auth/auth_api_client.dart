@@ -258,6 +258,56 @@ class AuthApiClient {
     return UserDirectory.fromJson(await _getJson(uri, accessToken: accessToken));
   }
 
+  Future<Map<String, dynamic>> fetchGoogleDriveStatus(String accessToken) =>
+      _getJson(config.endpoint('/google-drive/status'), accessToken: accessToken);
+
+  Future<Map<String, dynamic>> uploadGoogleDriveFile(
+    String accessToken, {
+    required Uint8List bytes,
+    required String filename,
+    required String contentType,
+  }) async {
+    final request = http.MultipartRequest('POST', config.endpoint('/google-drive/files'))
+      ..headers.addAll(_authHeaders(accessToken))
+      ..files.add(
+        http.MultipartFile.fromBytes(
+          'file',
+          bytes,
+          filename: filename,
+          contentType: _mediaType(contentType),
+        ),
+      );
+    final response = await http.Response.fromStream(await _httpClient.send(request));
+    return _decodeResponse(response);
+  }
+
+  Future<Uint8List> downloadGoogleDriveFile(String accessToken, String fileId) async {
+    final response = await _httpClient.get(
+      config.endpoint('/google-drive/files/${Uri.encodeComponent(fileId)}'),
+      headers: _authHeaders(accessToken),
+    );
+
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return response.bodyBytes;
+    }
+
+    _decodeResponse(response);
+    throw const AuthApiException(statusCode: 0, message: 'Google Drive download failed');
+  }
+
+  Future<void> deleteGoogleDriveFile(String accessToken, String fileId) async {
+    final response = await _httpClient.delete(
+      config.endpoint('/google-drive/files/${Uri.encodeComponent(fileId)}'),
+      headers: _authHeaders(accessToken),
+    );
+
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return;
+    }
+
+    _decodeResponse(response);
+  }
+
   Future<MediaStorageUsage> fetchMediaUsage(String accessToken) async {
     final json = await _getJson(config.endpoint('/media/usage'), accessToken: accessToken);
     return MediaStorageUsage.fromJson(json);

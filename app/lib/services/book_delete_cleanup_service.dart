@@ -4,19 +4,29 @@ import 'package:papyrus/media/media_upload_queue.dart';
 typedef DeleteBookFile = Future<void> Function(String bookId);
 typedef DeleteBookCover = Future<void> Function(String bookId);
 typedef DeleteCoverFile = Future<void> Function(String mediaId);
+typedef DeleteRemoteMedia = Future<void> Function(String mediaId);
 
 Future<void> deleteBookWithMediaCleanup({
   required DataStore dataStore,
   required MediaUploadQueue mediaUploadQueue,
   required String bookId,
   required DeleteBookFile deleteBookFile,
+  String? fileMediaId,
   String? coverMediaId,
+  DeleteRemoteMedia? deleteRemoteMedia,
   DeleteBookCover? deletePendingCover,
   DeleteBookCover? deleteGuestCover,
   DeleteCoverFile? deleteCoverFile,
 }) async {
   await mediaUploadQueue.removeTasksForBook(bookId);
   await _bestEffort(() => deleteBookFile(bookId));
+
+  if (deleteRemoteMedia != null && fileMediaId != null) {
+    await _bestEffort(() => deleteRemoteMedia(fileMediaId));
+  }
+  if (deleteRemoteMedia != null && coverMediaId != null) {
+    await _bestEffort(() => deleteRemoteMedia(coverMediaId));
+  }
 
   if (deletePendingCover != null) {
     await _bestEffort(() => deletePendingCover(bookId));

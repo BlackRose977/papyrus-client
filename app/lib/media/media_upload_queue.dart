@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 typedef BookFileReader = Future<Uint8List?> Function(String bookId);
 typedef PendingCoverReader = Future<Uint8List?> Function(MediaStorageScope scope, String bookId);
 typedef MediaUploader = Future<MediaAsset> Function(MediaUploadPayload payload);
+typedef MediaDeleter = Future<void> Function(String mediaId);
 typedef MediaWorkAvailableCallback = Future<void> Function();
 
 enum MediaUploadTaskStatus { pending, failed }
@@ -24,6 +25,7 @@ class MediaUploadTask {
     required this.contentType,
     required this.status,
     this.errorMessage,
+    this.remoteAssetId,
   });
 
   final String id;
@@ -33,8 +35,9 @@ class MediaUploadTask {
   final String contentType;
   final MediaUploadTaskStatus status;
   final String? errorMessage;
+  final String? remoteAssetId;
 
-  MediaUploadTask copyWith({MediaUploadTaskStatus? status, String? errorMessage}) {
+  MediaUploadTask copyWith({MediaUploadTaskStatus? status, String? errorMessage, String? remoteAssetId}) {
     return MediaUploadTask(
       id: id,
       bookId: bookId,
@@ -43,6 +46,7 @@ class MediaUploadTask {
       contentType: contentType,
       status: status ?? this.status,
       errorMessage: errorMessage,
+      remoteAssetId: remoteAssetId ?? this.remoteAssetId,
     );
   }
 
@@ -55,6 +59,7 @@ class MediaUploadTask {
       'content_type': contentType,
       'status': status.name,
       'error_message': errorMessage,
+      'remote_asset_id': remoteAssetId,
     };
   }
 
@@ -67,6 +72,7 @@ class MediaUploadTask {
       contentType: json['content_type'] as String,
       status: MediaUploadTaskStatus.values.byName(json['status'] as String? ?? MediaUploadTaskStatus.pending.name),
       errorMessage: json['error_message'] as String?,
+      remoteAssetId: json['remote_asset_id'] as String?,
     );
   }
 }
@@ -105,6 +111,23 @@ class MediaUploadQueue extends ChangeNotifier {
   }
 
   Future<void> waitUntilIdle() => _processing ?? Future<void>.value();
+
+  /// Requests another pass for already-persisted pending tasks.
+  Future<void> requestProcessing() async {
+    try {
+      await onWorkAvailable?.call();
+    } catch (error, stackTrace) {
+      FlutterError.reportError(
+        FlutterErrorDetails(
+          exception: error,
+          stack: stackTrace,
+          library: 'papyrus media upload queue',
+          context: ErrorDescription('while resuming pending media uploads'),
+        ),
+      );
+    }
+  }
+
 
   Future<void> refreshUsage(Future<MediaStorageUsage> Function() fetchUsage) async {
     _storageUsage = await fetchUsage();
@@ -240,6 +263,7 @@ class MediaUploadQueue extends ChangeNotifier {
     required BookFileReader readBookFile,
     required PendingCoverReader readPendingCover,
     required MediaUploader uploadMedia,
+    MediaDeleter? deleteMedia,
   }) {
     final inFlight = _processing;
 
@@ -269,6 +293,7 @@ class MediaUploadQueue extends ChangeNotifier {
             readBookFile: readBookFile,
             readPendingCover: readPendingCover,
             uploadMedia: uploadMedia,
+            deleteMedia: deleteMedia,
           );
         } while (_processAgain && _activeScope == scope);
 
@@ -289,6 +314,7 @@ class MediaUploadQueue extends ChangeNotifier {
     required BookFileReader readBookFile,
     required PendingCoverReader readPendingCover,
     required MediaUploader uploadMedia,
+    MediaDeleter? deleteMedia,
   }) async {
     final processedVersions = <String>{};
 
@@ -313,37 +339,70 @@ class MediaUploadQueue extends ChangeNotifier {
         final version = _taskVersions[task.id] ?? 0;
         processedVersions.add('${task.id}:$version');
 
+        var currentTask = task;
         try {
-          final bytes = await _bytesForTask(task, scope, readBookFile, readPendingCover);
+          var remoteAssetId = task.remoteAssetId;
+          if (remoteAssetId == null) {
+            final bytes = await _bytesForTask(task, scope, readBookFile, readPendingCover);
+            if (bytes == null) {
+              await _replaceTaskIfCurrent(
+                scope,
+                task,
+                version,
+                task.copyWith(status: MediaUploadTaskStatus.pending, errorMessage: 'Local file not found'),
+              );
+              continue;
+            }
 
-          if (bytes == null) {
-            await _replaceTaskIfCurrent(
-              scope,
-              task,
-              version,
-              task.copyWith(status: MediaUploadTaskStatus.pending, errorMessage: 'Local file not found'),
+            final asset = await uploadMedia(
+              MediaUploadPayload(
+                bookId: task.bookId,
+                kind: task.kind,
+                filename: task.filename,
+                contentType: task.contentType,
+                bytes: bytes,
+              ),
             );
+            remoteAssetId = asset.assetId;
+            currentTask = task.copyWith(remoteAssetId: remoteAssetId);
+            await _replaceTaskIfCurrent(scope, task, version, currentTask);
 
-            continue;
+            if (_currentTaskIndex(currentTask, version) < 0) {
+              if (deleteMedia != null) {
+                try {
+                  await deleteMedia(remoteAssetId);
+                } catch (error) {
+                  debugPrint('Could not remove media for a cancelled upload: $error');
+                }
+              }
+              continue;
+            }
           }
 
-          await uploadMedia(
-            MediaUploadPayload(
-              bookId: task.bookId,
-              kind: task.kind,
-              filename: task.filename,
-              contentType: task.contentType,
-              bytes: bytes,
-            ),
+          // Persist the remote locator before removing the outbox task. The
+          // task journals the uploaded ID so a metadata-write retry never
+          // creates a duplicate file in Google Drive.
+          final previousMediaId = await dataStore.updateBookMediaReference(
+            task.bookId,
+            fileMediaId: task.kind == MediaKind.bookFile ? remoteAssetId : null,
+            coverMediaId: task.kind == MediaKind.coverImage ? remoteAssetId : null,
           );
 
-          await _removeTaskIfCurrent(scope, task, version);
+          if (deleteMedia != null && previousMediaId != null && previousMediaId != remoteAssetId) {
+            try {
+              await deleteMedia(previousMediaId);
+            } catch (error) {
+              debugPrint('Could not remove replaced media $previousMediaId: $error');
+            }
+          }
+
+          await _removeTaskIfCurrent(scope, currentTask, version);
         } on MediaUploadException catch (error) {
           await _replaceTaskIfCurrent(
             scope,
-            task,
+            currentTask,
             version,
-            task.copyWith(
+            currentTask.copyWith(
               status: error.storageFull ? MediaUploadTaskStatus.failed : MediaUploadTaskStatus.pending,
               errorMessage: error.message,
             ),
@@ -351,9 +410,9 @@ class MediaUploadQueue extends ChangeNotifier {
         } catch (error) {
           await _replaceTaskIfCurrent(
             scope,
-            task,
+            currentTask,
             version,
-            task.copyWith(status: MediaUploadTaskStatus.pending, errorMessage: error.toString()),
+            currentTask.copyWith(status: MediaUploadTaskStatus.pending, errorMessage: error.toString()),
           );
         }
       }

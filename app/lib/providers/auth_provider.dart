@@ -569,6 +569,14 @@ class AuthProvider extends ChangeNotifier {
     return _repository.downloadMedia(assetId);
   }
 
+  Future<void> deleteMedia(String assetId) {
+    if (hasOfflineAccount) {
+      return Future.error(StateError('Verify your email and sign in to delete remote media.'));
+    }
+
+    return _repository.deleteMedia(assetId);
+  }
+
   Future<T> withFreshAccessToken<T>(Future<T> Function(String accessToken) action) async {
     final repository = _repository;
     final operation = _operation;

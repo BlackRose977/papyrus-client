@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:papyrus/data/data_store.dart';
 import 'package:papyrus/data/repositories/library_repository.dart';
 import 'package:papyrus/media/media_upload_queue.dart';
+import 'package:papyrus/providers/auth_provider.dart';
 import 'package:papyrus/providers/enums/library_reading_status.dart';
 import 'package:papyrus/providers/library_provider.dart';
 import 'package:papyrus/services/book_delete_cleanup_service.dart';
@@ -190,7 +191,9 @@ void handleBulkDelete(BuildContext context, LibraryProvider libraryProvider) {
                 dataStore: dataStore,
                 mediaUploadQueue: mediaUploadQueue,
                 bookId: bookId,
+                fileMediaId: book?.fileMediaId,
                 coverMediaId: book?.coverMediaId,
+                deleteRemoteMedia: context.read<AuthProvider>().deleteMedia,
                 deleteBookFile: importService.deleteBookFile,
                 deleteCoverFile: mediaScope == null
                     ? null

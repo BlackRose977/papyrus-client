@@ -649,6 +649,7 @@ class _PapyrusState extends State<Papyrus> {
           );
         },
       ),
+      deleteMedia: repository.deleteMedia,
     );
 
     if (identical(repository, _authRepository) && _mediaUploadQueue.activeScope == scope) {
